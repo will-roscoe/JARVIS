@@ -1,12 +1,7 @@
-import os
-from dateutil.parser import parse
-import datetime as dt
-import glob
-from typing import List, Tuple, Dict, Any, Union, Optional, Callable
+from typing import List, Optional
 import numpy as np
 import scipy
 #third party libraries
-from astropy.io import fits
 '''
 convolution kernels used are from Swithenbank-Harris, B.G., Nichols, J.D., Bunce, E.J. 2019 
 Gx = [[-1  0  1]    Gy = [[-1 -2 -1]                      G= [[-1-1j 0-2j 1-1j]

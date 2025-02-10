@@ -10,7 +10,6 @@ expected latitude and longitude of the four Galilean moons.
 @author: diegomp
 """
 import numpy as np
-from scipy import stats
 from .const import fpath
 
 def moonfploc(iolon, eulon, galon):
@@ -27,15 +26,15 @@ def moonfploc(iolon, eulon, galon):
         
     lista = [x for x in lista if x != []]
     
-    lon = np.arange(36)
+    longitude_range = np.arange(36)
     satlon = [iolon, eulon, galon]
     
     for n,i in enumerate(satlon):
-        for l in lon:
-            if i > lista[l][0]:
-                pre = l
-                pos = l+1
-                if l == lon[-1]:
+        for long in longitude_range:
+            if i > lista[long][0]:
+                pre = long
+                pos = long+1
+                if long == longitude_range[-1]:
                     pos = 0
                 sat_i = lista[pre][0]
                 sat_f = lista[pos][0]

@@ -1,8 +1,5 @@
-import os
-from dateutil.parser import parse
-import datetime as dt
 
-from typing import List, Tuple, Dict, Any, Union, Optional, Callable
+from typing import Tuple, Dict, Union, Callable
 
 #third party libraries
 from astropy.io import fits
@@ -14,7 +11,6 @@ import matplotlib.pyplot as plt
 #import matplotlib.ticker as ticker
 #from matplotlib.colors import LogNorm
 import numpy as np
-from tqdm import tqdm 
 # local modules
 from .const import fpath, fileInfo
 from .polar import ensure_dir

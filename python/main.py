@@ -1,9 +1,5 @@
-from astropy.io import fits
 
-from jarvis import make_gif, moind, fpath, gradmap
-from matplotlib.colors import LinearSegmentedColormap
-import matplotlib as mpl
-import glob
+from jarvis import moind, fpath, gradmap
 
 #norm = mpl.colors.Normalize(vmin=0, vmax=1000)
 
@@ -29,3 +25,4 @@ moind(n, 'temp', preproj_func=gradmap)
 #print(d)
 
 
+#noqa:

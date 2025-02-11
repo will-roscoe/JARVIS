@@ -17,8 +17,8 @@ Contributors
 '''
 
 
-from .const import fpath, rpath, FileData, FileSeries
+from .const import fpath, rpath
 from .polar import moind,make_gif
 from .transforms import gradmap,coadd
 
-__all__ = ['moind', 'make_gif', 'fpath','rpath', 'fileInfo', 'const', 'polar', 'transforms', 'gradmap', 'coadd', 'FileData', 'FileSeries']
+__all__ = ['moind', 'make_gif', 'fpath','rpath', 'const', 'polar', 'transforms', 'gradmap', 'coadd',]

@@ -551,31 +551,39 @@ def __await_option(prompt="", **options):
 
 
 
-def jprofile(base:str="jarvis"):
+def jprofile(base:str="jarvis",active:bool=False):
     """Profile a block of code using cProfile. Save the profile to a file."""
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            profiler = cProfile.Profile()
-            profiler.enable()
-            try:
-                return func(*args, **kwargs)
-            finally:
-                profiler.disable()
-                relpath = f".github/profiler/{base}"
-                profile_path = fpath(relpath)
-                ensure_dir(fpath(r".github\profiler"))
-                ensure_file(profile_path+".prof")
-                ensure_file(profile_path+".pstat")
-                profiler.dump_stats(profile_path+".prof")
-                stats = pstats.Stats(profile_path+".prof")
-                stats.strip_dirs()
-                stats.dump_stats(profile_path+".pstat")
-                import subprocess
-                subprocess.call(f'python -m gprof2dot -f pstats {profile_path}.pstat | dot -Tpng -o {fpath(f".github/imgs/{base}.png")}', shell=True)
+    if active:
+        def decorator(func):
+            @functools.wraps(func)
+            def wrapper(*args, **kwargs):
+                profiler = cProfile.Profile()
+                profiler.enable()
+                try:
+                    return func(*args, **kwargs)
+                finally:
+                    profiler.disable()
+                    relpath = f".github/profiler/{base}"
+                    profile_path = fpath(relpath)
+                    ensure_dir(fpath(r".github\profiler"))
+                    ensure_file(profile_path+".prof")
+                    ensure_file(profile_path+".pstat")
+                    profiler.dump_stats(profile_path+".prof")
+                    stats = pstats.Stats(profile_path+".prof")
+                    stats.strip_dirs()
+                    stats.dump_stats(profile_path+".pstat")
+                    import subprocess
+                    subprocess.call(f'python -m gprof2dot -f pstats {profile_path}.pstat | dot -Tpng -o {fpath(f".github/imgs/{base}.png")}', shell=True)
 
-        return wrapper
-    return decorator
+            return wrapper
+        return decorator
+    else:
+        def decorator(func):
+            @functools.wraps(func)
+            def wrapper(*args, **kwargs):
+                return func(*args, **kwargs)
+            return wrapper
+        return decorator
 
 def group_to_visit(*args):
     """Convert group number to visit number.
@@ -799,10 +807,10 @@ def merge_fdicts(powerdicts:list):
 
 @jprofile("dump_np_LOW")
 def __dump_np(fdicts):
-    pb_ = tqdm(total=sum(sum([len(fdicts[visit][key]) for key in [c for c in ["fullim","roi","imex","coords"] if c in fdicts[visit]]]) for visit in fdicts), desc="Dumping power arrays")
+    pb_ = tqdm(total=sum(sum([len(fdicts[visit][key]) for key in [c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts[visit]]]) for visit in fdicts), desc="Dumping power arrays")
     size_tot = 0
     for visit in fdicts:
-        for key in [c for c in ["fullim","roi","imex","coords"] if c in fdicts[visit]]:
+        for key in [c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts[visit]]:
             for i, array in enumerate(fdicts[visit][key]):
                 fp = f"{Dirs.TEMP!s}/bindata/{visit}_{key}_{fdicts[visit]['datetime'][i].strftime('%Y-%m-%dT%H-%M-%S')}.nparray.npy"
                 with open(fp, "wb") as f:
@@ -819,7 +827,7 @@ def __dump_np2(fdicts):
     pb_ = tqdm(total=sum([len(fdicts[visit]["datetime"]) for visit in fdicts]), desc="Dumping power arrays")
     size_tot = 0
     for visit in fdicts:
-        for key in [c for c in ["fullim","roi","imex","coords"] if c in fdicts[visit]]:
+        for key in [c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts[visit]]:
             array=np.array(fdicts[visit][key])
             fp = f"{Dirs.TEMP!s}/bindata/{visit}_{key}.batcharray.npy"
             with open(fp, "wb") as f:
@@ -836,7 +844,7 @@ def __dump_np3(fdicts):
     pb_ = tqdm(total=sum([len(fdicts[visit]["datetime"]) for visit in fdicts]), desc="Dumping power arrays")
     size_tot = 0
     for visit in fdicts:
-        array=np.array([fdicts[visit][key] for key in [c for c in ["fullim","roi","imex","coords"] if c in fdicts[visit]]])
+        array=np.array([fdicts[visit][key] for key in [c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts[visit]]])
         fp = f"{Dirs.TEMP!s}/bindata/{visit}.batcharray.npy"
         with open(fp, "wb") as f:
             np.save(f, array)
@@ -851,10 +859,10 @@ def __dump_np3(fdicts):
 @jprofile("dump_np_FULL")
 def __dump_np4(fdicts):
     size_tot = 0
-    keys = [c for c in ["fullim","roi","imex","coords"] if c in fdicts.values()[0]]
+    keys = [c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts.values()[0]]
     arr = np.empty(shape=(max(int(v[1:] for v in fdicts))+1, len(keys), max(len(fdicts[visit]["datetime"]) for visit in fdicts), *fdicts[fdicts.values()[0]][keys[0]][0].shape))
     for visit in fdicts:
-        for i, key in enumerate(c for c in ["fullim","roi","imex","coords"] if c in fdicts[visit]):
+        for i, key in enumerate(c for c in ["fullim","roi","imex","coords","im_b4"] if c in fdicts[visit]):
             arr[int(visit[1:])][i] = np.array(fdicts[visit][key])
     fp = f"{Dirs.TEMP!s}/bindata/all.batcharray.npy"
     with open(fp, "wb") as f:

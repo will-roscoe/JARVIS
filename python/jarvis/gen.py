@@ -8,12 +8,13 @@ from contextlib import suppress
 from glob import glob
 
 import cutie
+from cv2 import fastNlMeansDenoisingColored
 import numpy as np
 from astropy.io import fits
 from tqdm import tqdm
-
+import cmasher as cmr
 from jarvis import fpath
-from jarvis.const import HISAKI, HST, Dirs, log
+from jarvis.const import HISAKI, HST, Dirs, log, usage_info
 from jarvis.cvis import generate_coadded_fits, generate_rollings
 from jarvis.extensions import extract_conf, pathfinder, power_gif
 from jarvis.plotting import dpr_histogram_plot, megafigure_plot, overlaid_plot, stacked_plot
@@ -186,13 +187,14 @@ def visit_powercalc(copaths, extname="BOUNDARY", progressbar=True, outfile="auto
             fdicts.append(pc)
             if progressbar is not None:
                 pbar4.update()
-                pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}, P={pc["power"]:.3f}GW,I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²")
+                pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}|P={pc["power"]:.3f}GW|I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²|{usage_info(fullfiles=False)}")
         else:
-            failed.append([f, copath, path])  # this is a list of paths that failed pathfinder.
+            
+            failed.append([f, copath, {}])   # this is a list of paths that failed pathfinder.
             if progressbar is not None:
                 pbar4.update()
-                pbar4.set_postfix_str(f"FR:{statusprint(len(failed)/(len(failed)+len(fdicts)))}, Failed on {"".join(split_path(f)[-2:])[:40]+"..."},")
-            log.write(f"F{len(failed):0>3} failed on: {rpath(f)} using config: {path}")
+                pbar4.set_postfix_str(f"FR:{statusprint(len(failed)/(len(failed)+len(fdicts)))}|Failed on {"".join(split_path(f)[-2:])[:40]+"..."}|{usage_info(fullfiles=False)}")
+            log.write(f"F{len(failed):0>3} failed on: {rpath(f)} using config: {{}}")
     if progressbar is True:
         pbar4.close()
     log.write(f"Succcesful Calcs:\n {fstream}")
@@ -200,8 +202,9 @@ def visit_powercalc(copaths, extname="BOUNDARY", progressbar=True, outfile="auto
     tqdm.write(f"Power fluxes written to {outfile}")
     tqdm.write(fstream)
     with open(outfile) as f:
-        if not f.readlines():
-            os.remove(outfile)
+        remove = not f.readlines()
+    if remove:
+        os.remove(outfile)
     return fdicts
 
 
@@ -280,7 +283,7 @@ def gen_averages(
                 fobj.close()
             if progressbar is not None:
                 pbar3.update()
-                pbar3.set_postfix_str(f"{i+1}/{len(f)} in {visit}")
+                pbar3.set_postfix_str(f"{i+1}/{len(f)} in {visit}|{usage_info(fullfiles=False)}")
     if progressbar is True:
         pbar3.close()
     return avgpaths
@@ -373,12 +376,12 @@ def gen_path_powercalc(
                     fdicts.append(pc)
                     if progressbar is not None:
                         pbar4.update()
-                        pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}, P={pc["power"]:.3f}GW,I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²")
+                        pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}|P={pc["power"]:.3f}GW|I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²|{usage_info(fullfiles=False)}")
                 else:
                     failed.append([f, copath, path])  # this is a list of paths that failed pathfinder.
                     if progressbar is not None:
                         pbar4.update()
-                        pbar4.set_postfix_str(f"FR:{statusprint(len(failed)/(len(failed)+len(fdicts)))}, Failed on {"".join(split_path(f)[-2:])[:40]+"..."},")
+                        pbar4.set_postfix_str(f"FR:{statusprint(len(failed)/(len(failed)+len(fdicts)))}|Failed on {"".join(split_path(f)[-2:])[:40]+"..."}|{usage_info(fullfiles=False)}")
                     log.write(f"F{len(failed):0>3} failed on: {rpath(f)} using config: {path}")
         else:
             if progressbar is not None:
@@ -386,13 +389,14 @@ def gen_path_powercalc(
             tqdm.write(f"No boundary found for {visit=!s}")
     if progressbar is True:
         pbar4.close()
-    log.write(f"Succcesful Calcs:\n {fstream}")
+    #log.write(f"Succcesful Calcs:\n {fstream}")
     tqdm.write(f"{len(failed)=}/{len(failed)+ len(fdicts)}")
     tqdm.write(f"Power fluxes written to {outfile}")
-    tqdm.write(fstream)
+    #tqdm.write(fstream)
     with open(outfile) as f:
-        if not f.readlines():
-            os.remove(outfile)
+        rem = True if not f.readlines() else False
+    if rem:
+        os.remove(outfile)
     return fdicts
 
 @jprofile("copath_avg_powercalc")
@@ -467,22 +471,22 @@ def copath_avg_powercalc(
                 fdicts.append(pc)
                 if progressbar is not None:
                     pbar4.update()
-                    pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}, P={pc["power"]:.3f}GW,I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²")
+                    pbar4.set_postfix_str(f"SR:{statusprint(len(fdicts)/(len(fdicts)+len(failed)), True)}|P={pc["power"]:.3f}GW|I={pc["flux"]*1e8:.3f}x10⁻⁸GW/km²|{usage_info(fullfiles=False)}")
         else:
             if progressbar is not None:
                 pbar4.update(len(fitspaths))
             tqdm.write(f"No boundary found for {visit=!s}")
     if progressbar is True:
         pbar4.close()
-    log.write(f"Succcesful Calcs:\n {fstream}")
+    #log.write(f"Succcesful Calcs:\n {fstream}")
     # check if file actually has any lines in it and remove if not.
     with open(outfile) as f:
-        if not f.readlines():
-            os.remove(outfile)
-
+       rem = True if not f.readlines() else False
+    if rem:
+        os.remove(outfile)
     return fdicts
 @jprofile("figure_gen")
-def figure_gen(hst_cols,hisaki_cols,include="last5",stacked=False,overlaid=True,megafigure=True):
+def figure_gen(hst_cols,hisaki_cols,include="last5",stacked=False,overlaid=True,megafigure=True,hist=False):
     overlaid_map = [
         *hst_cols,
         [["Torus_Power_Dawn","Torus_Power_Dusk"],"Aurora_Power"], # shared axis
@@ -507,6 +511,9 @@ def figure_gen(hst_cols,hisaki_cols,include="last5",stacked=False,overlaid=True,
         paths.append(megafigure_plot(hst_datasets=hst_datasets, hisaki_dataset=hisaki_dataset, hst_cols=hst_cols, hisaki_cols=[], savepath=fpath("figures/imgs/")))
         # plot all datasets over full interval like overlaid, but then plot each visit separately below it in a grid.
         # example if we find 8 unique visits in the hst dataset, we will have a grid of 8 plots below the overlaid plot.
+    if hist:
+        pass
+        #paths.append(cumhist_plot(hst_datasets, hst_cols, hisaki_dataset, hisaki_cols, fpath("figures/imgs/"), include=include))
     return paths
 #@jprofile("main")
 def run_path_powercalc(
@@ -522,9 +529,60 @@ def run_path_powercalc(
     window=3,
     config = {},
     fig_config = {},
+    arr_config = [],
 ):
-    paths = []
+    """Run the full project pipeline for generating power fluxes from Jupiter data, providing a high level interface.
+    
+    Args:
+        ignores (dict, optional): dict containing the groups and visits to ignore. Defaults to {"groups": [], "visits": []}.
+        
+        byvisit (bool, optional): whether to process by visit or by group. Defaults to True.
+        segments (int, optional): number of segments to split each visit dataset into. Defaults to 2.
+        coadd_dir (str, optional): directory to save the coadded fits. Defaults to fpath("temp/coadds").
+        avg_dir (str, optional): directory to save the rolling averages. Defaults to fpath("temp/rollavgs").
+        gifdir (str, optional): directory to save the gifs. Defaults to fpath("figures/gifs").
+        outfile (str, optional): path to the output file. Defaults to "auto".
+        extname (str, optional): extname of the boundary data. Defaults to "BOUNDARY".
+        remove (str, optional): what files to remove after processing. Defaults to "none".
+        window (int, optional): window size for the rolling average. Defaults to 3.
+        config (dict, optional): 
+            configuration dict for the pipeline. Defaults to {}. Preset configurations can be found in the `const.Presets` object. Uses the following keys,
+                - 1. generate_coadd (bool): whether to generate coadded fits.
+                - 2. coadd_pathfinder (bool): whether to run pathfinder on each coadded fit. [requires: 1]
+                - 3. coadd_power (bool): whether to generate power fluxes from coadded fits. [requires: 2(1)]
+                - 4. generate_avgs (bool): whether to generate rolling averages. [requires: 1]
+                - 5. avg_power (bool): whether to generate power fluxes from rolling averages. [requires: 4(1)]
+                - 5A. avg_pathfinder (bool): whether to run pathfinder on each rolling average, otherwise use the paths from coadds. [requires: 5(4(1))]
+                - 6. gif (bool): whether to generate gifs. Will generate gifs of all plots generated in the same run. [requires: 1|2|4|5|5A]
+                - 7. dump_arrays (bool): whether to dump the raw luminosity data to persistent storage. required for histograms. [requires: 1|2|4|5|5A]
+                - 8. histogram (bool): whether to generate histograms. [requires: 7]
+                - 9. figure (bool): whether to generate figures (not histograms). Will use the config given in fig_config. [requires: 1|2|4|5|5A]
+                - 10. update (bool): whether to update the images used in the repository readme with the latest figures. [requires: 8|9]
+        fig_config (dict, optional): 
+            configuration dict for the figures. Defaults to ann empty dict. See below for more info.
+            
+        Notes:
 
+            fig_config uses the following keys:
+                - auto (bool): uses the default config. No other keys will change functionality when true.
+                Figure types
+                - stacked (bool): (`auto: True`) whether to plot the stacked style figure,
+                - overlaid (bool):(`auto: True`) whether to plot the overlaid style figure,
+                - megafigure (bool): `auto: True` wheher to plot the "megafigure",
+                - figtypes: (list[str]): list of requested figure types to make. alternative to the boolean values above that is used mainly for cli input.
+                - default_cols: whether to use the predefined config for the column selections below.
+                - hst_cols: ["Total_Power","Avg_Flux","Area"],
+            "hisaki_cols": ["Torus_Power_Dawn","Torus_Power_Dusk","Pdyn","Aurora_Power","Aurora_Flux"],
+            "include": "last15"
+            
+
+    
+    Returns:
+        list: list of paths to the generated files.
+    
+    """
+    paths = []
+    fdicts, fdicts_ = [], []
 
     log.write("Starting...")
     filepaths_byv = hst_fpath_dict(byvisit=byvisit)
@@ -570,10 +628,11 @@ def run_path_powercalc(
         copaths = segmented_pathfinder(copaths, extname)
 
         log.write("Pathfinder Complete")
+    coadd_gen = False
     #---- OPT3: generate power fluxes from coadded fits (from OPT1->2)
     if await_confirmation("generate approximate power fluxes from coadds?") if "coadd_power" not in config else config["coadd_power"]:
         log.write("Generating Power Fluxes...")
-        coadd_gen = visit_powercalc(copaths, extname, outfile=outfile, overwrite=True,) #noqa: F841
+        coadd_gen = visit_powercalc(copaths, extname, outfile=outfile, overwrite=True) #noqa: F841
         log.write("Power Fluxes Generated")
     #---- OPT4: generate rolling averages of the orig. fits files
     # generate rolling averages of the fits, in their respective groups, and then save and split them into their respective segments
@@ -587,14 +646,57 @@ def run_path_powercalc(
     # using each pathed coadded fit, run pathfinder with conf, in silent mode, and then run powercalc.
     #---- OPT5: generate power fluxes on each rolling average (from OPT4)
     if await_confirmation("generate power fluxes on each rolling average using paths?") if "avg_power" not in config else config["avg_power"]:
+        log.write("Generating Power Fluxes from Rolling Averages...")
         #---- 0PT5A: generate paths on each rolling average, or use the paths from the coadds?
-        if await_confirmation("Generate paths on each rolling average? (Y) or use the paths from the coadds? (N)") if "avg_pathfinder" not in config else config["avg_pathfinder"]:
+        if await_confirmation("Generate paths on each rolling average?") if "avg_pathfinder" not in config else config["avg_pathfinder"]:
             log.write("Running pathfinder on each rolling average, and then powercalc...")
             fdicts = gen_path_powercalc(avgpaths, coadd_dir, outfile, extname,  overwrite=True, force=False)
+            log.write("Power Fluxes Generated from Rolling Averages using new paths")
         else:
+            log.write("Not generating paths on each rolling average.")
+        if await_confirmation("Use coadded paths on each rolling average?") if "avg_coadd" not in config else config["avg_coadd"]:
             log.write("Running powercalc on each rolling average...")
-            fdicts = copath_avg_powercalc(avgpaths, coadd_dir, outfile, extname,  overwrite=True, force=False)
-        log.write("Power Fluxes Generated")
+            fdicts_ = copath_avg_powercalc(avgpaths, coadd_dir, outfile, extname,  overwrite=True, force=False)
+            log.write("Power Fluxes Generated from Rolling Averages using coadded paths")
+
+            if len(fdicts_) > 0 and len(fdicts) > 0:
+                if await_confirmation("merge the two generations more specially (Y), or simple merge (N)") if "merge_fdict_method" not in config else config["merge_fdict_method"] or arr_config != []:
+                    if arr_config == []:
+                        def_arrconfig = ["coords", "power" "flux","area"]
+                        # stack the two lists of coords and rois from fdicts_ into fdicts.
+                        opt = ["Select which parts to merge:", "coords", "imex", "roi","fullim","im_b4", "visit","datetime", "power", "flux", "area"]
+                        inds =cutie.select_multiple(opt, [0], ticked_indices=[opt.index(i) for i in opt if i in def_arrconfig])
+                        merge_keys = [opt[i] for i in inds]
+                    else:
+                        merge_keys = arr_config
+                    if len(fdicts) != len(fdicts_):
+                        log.write(f"Merging two generations of power fluxes with different lengths, this may cause issues. {len(fdicts)=} != {len(fdicts_)=}")
+                        fd = list(fdicts)
+                        for fdict_ in fdicts_:
+                            for i,f in enumerate(fd):
+                                if fdict_["datetime"] == f["datetime"] and fdict_["visit"] == f["visit"]:
+                                    for merge_key in merge_keys:
+                                        if merge_key in fdict_:
+                                            if isinstance(f[merge_key], list):
+                                                f[merge_key].append(fdict_[merge_key])
+                                            else:
+                                                f[merge_key] = [f[merge_key], fdict_[merge_key]]
+                                    break
+                    else:
+                        for i,fdict_ in enumerate(fdicts_):
+                            for merge_key in merge_keys:
+                                fdicts[i][merge_key] = [fdicts[i][merge_key], fdict_[merge_key]]
+                    
+
+                else:
+                    fdicts = fdicts + fdicts_
+            elif len(fdicts_) > 0:
+                fdicts = fdicts_
+        else:
+            log.write("Not generating using coadded paths.")
+
+    
+        
     log.write("Cleaning up generated files...")
     nu = 0
     if remove in ["all", "coadds"]:
@@ -610,9 +712,19 @@ def run_path_powercalc(
     log.write(f"Removed {nu} files")
     # ---- OPT6: generate gifs
     if await_confirmation("generate gifs?") if "gif" not in config else config["gif"]:
-        log.write("Generating GIFs...")
-        power_gif(fdicts, gifdir, fps=5)
-        log.write("GIFs Generated")
+        if not fdicts and coadd_gen:
+                fdicts = [{"visit":v["visit"], "datetime":v["datetime"]} for v in coadd_gen]
+        if len(fdicts) == 0:
+            if config.get("gif",False):
+                log.write("No power fluxes generated, skipping GIF generation.")
+                #raise RuntimeError("No power fluxes generated, cannot generate GIFs.")
+            else: 
+                log.write("No power fluxes generated, skipping GIF generation.")
+        else:
+            
+            log.write("Generating GIFs...")
+            power_gif(fdicts, gifdir, fps=5, cmap=cmr.lavender,consts=coadd_gen)
+            log.write("GIFs Generated")
     #---- OPT7: Dump arrays to storage
     if await_confirmation("dump arrays to storage? (Required for histograms, but may take up large amount of storage)") if "dump_arrays" not in config else config["dump_arrays"]:
         fd = [{k:v for k,v in fdict.items() if k in ["visit","roi","fullim","datetime"]} for fdict in fdicts]
@@ -633,7 +745,7 @@ def run_path_powercalc(
                     methd = "avg" if r==1 else "indiv"
                     for visit in fdic:
                         found = glob(fpath(f"temp/bindata/{visit}_roi*"))
-                        pb12.set_postfix_str(f"{visit} {methd}: {len(found)} arrays.")
+                        pb12.set_postfix_str(f"{visit} {methd}: {len(found)} arrays. {usage_info(fullfiles=False)}")
                         dh = dpr_histogram_plot(found, method=methd)
                         fig, ax, d = dh
                         fig.suptitle("Histogram of Pixel Intensities within the DPR for visit "+visit)

@@ -786,7 +786,8 @@ def apply_plot_defaults(ax:plt.Axes=None, fig: plt.Figure =  None, day_of_year=T
             a.set_xlabel("")
             a.xaxis.set_major_locator(MinuteLocator(interval=10))
             a.xaxis.set_major_formatter(ff)
-            a.xaxis.set_tick_params(labelsize="small")
+            if False: # todo: specific to overall figs, add in logic here
+                a.xaxis.set_tick_params(labelsize="small")
             # get leftmost axis (multiple if several axes are the same x position, ie in a grid)
         leftmost_ax = min(ax, key=lambda a: a.get_position().x0)
         all_leftmost = [a for a in ax if a.get_position().x0 == leftmost_ax.get_position().x0]
@@ -1112,6 +1113,34 @@ def stacked_plot(hst_datasets, hisaki_dataset, savepath,hisaki_cols=[],hst_cols=
         figure.savefig(file)
         plt.close()
         return file
+
+def cumhist_plot(savepath, hst_datasets, by_type:bool=True, by_visit:bool=True):
+        """Plot histograms of the distributions of flux, area and power for input datasets
+
+        Args:
+            by_type (bool, optional): Whether color the histograms by type (mentioned in the keys of data). Defaults to True.
+            by_visit (bool, optional): Whether to color the histograms by visit (if the data is grouped by visit). Defaults to True.
+
+        """
+        # plot a stacked x-axis plot of all columns in the datasets, over the timeperiod of hst_datasets
+        xlim = get_time_interval_from_multi(hst_datasets)
+        extend = np.timedelta64(1, "D")
+        xlim = (xlim[0]-extend, xlim[1]+extend)
+        figure,axs = plt.subplots(3,1,figsize=figsize(max=True),sharex=True, gridspec_kw={"hspace":0.05}, subplot_kw={"xmargin":0.02, "ymargin":0.02}, constrained_layout=True)
+        # get the data out as a single dataframe with columns visit, datetime, "Total_Power","Avg_Flux","Area"
+        hst_m = merge_dfs(hst_datasets)
+        hst_m = hst_m[["Visit","time","Total_Power","Avg_Flux","Area"]]
+        axs[0].hist(hst_m["Total_Power"], bins=50, color="C0", alpha=0.5, label="Total Power")
+        axs[1].hist(hst_m["Avg_Flux"], bins=50, color="C1", alpha=0.5, label="Average Flux")
+        axs[2].hist(hst_m["Area"], bins=50, color="C2", alpha=0.5, label="Area")
+    
+       
+        file = savepath+f"stacked_{datetime.datetime.now().strftime('%Y-%m-%dT%H-%M-%S')}.png"
+        figure.savefig(file)
+        plt.close()
+        return file
+
+
 
 #TODO @will-roscoe remove or use visit_intervals
 def overlaid_plot(cols, hst_datasets, hisaki_dataset, savepath, visit_intervals=False, fill_between=True):#noqa: ARG001

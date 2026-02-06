@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Constants and default values used throughout the project."""
 #ruff: noqa
+import curses
 import logging
 from multiprocessing.pool import INIT
+import os
 from pathlib import Path
+from re import L
+import sys
+import textwrap
 from typing import Callable
 import cmasher as cmr
 import cv2
@@ -11,12 +16,23 @@ from os.path import exists
 from astropy import units as u
 import datetime
 from tqdm import tqdm
+from tqdm import utils as tqut
+import psutil
+
+def get_terminal_width(term=sys.stdout): 
+    shape= tqut._screen_shape_wrapper()
+    return shape(term)[0] if shape else 80
 
 init_time = globals().get("INIT_TIME",datetime.datetime.now())
 FITSINDEX = 1 # DEFAULT FITSINDEX: the default target HDU within a fits file.
 # ~ defines the project root directory (as the root of the gh repo)
 GHROOT = Path(__file__).parents[2]# ~ if you move this file/folder, you need to change this line to match the new location.
 # ~ index matches the number of folders to go up from where THIS file is located: /[2] python/[1] jarvis/[0] const.py
+def rpath_loose(path: str) -> str:
+    try:
+        return str(Path(path).relative_to(GHROOT))
+    except ValueError:
+        return path  # If the path is not relative to GHROOT, return it as is.
 class ConfigLike:
 
     """A class containing constants for a file or group of functions."""
@@ -473,13 +489,53 @@ IMG.contrast.power = 1.4
 log = ConfigLike("Logging")
 log.ACTIVE = True
 log.WRITE_TO_CONSOLE = True
+log.max_linesize = 170
 log.logger = logging.getLogger("jarvis")
 log.logger.setLevel(logging.DEBUG)
 log.logger.addHandler(logging.FileHandler(GHROOT / "jarvis.log", mode="w"))
 log._last_log = init_time
+log.ACTIVE_REPORTERS = {"pathfinder":False}
 #log.logger.addHandler(logging.StreamHandler())
+width = get_terminal_width()
+LAST_MEM = 0
+LAST_MEM_CHANGE = 0
+LAST_FILES = set()
+def usage_info(show_change=False, reduce_smallchange=False, openfiles=False, fullfiles=False):
+    """Get the current memory usage of the process."""
+    
+
+    
+    mem = psutil.Process(os.getpid()).memory_info().rss / 1024**2
+    
+        
+    
+    old_mem = LAST_MEM
+    globals()["LAST_MEM"] = mem
+    if mem < 0:
+        mem = 0
+    ret = f"{mem:.2f} MB"
+    if show_change:
+        change = mem - old_mem
+        if reduce_smallchange and change < 1000:
+            change += LAST_MEM_CHANGE
+        globals()["LAST_MEM_CHANGE"] = change
+        ret += f"({change:+.2f}MB)" if change != 0 else "(~0)"
+    if openfiles:
+        open_files = set(psutil.Process(os.getpid()).open_files())
+        if len(LAST_FILES.symmetric_difference(open_files))>0:
+            new_files = open_files.difference(LAST_FILES)
+            old_files = LAST_FILES.difference(open_files)
+            lens = [f"+{len(new_files)}", f"-{len(old_files)}"]
+            lens = "|".join([l for l in lens if l[1]!="0"])
+            filelist = f": [{", ".join(["+"+(rpath_loose(str(f.path))) for f in new_files]+["-"+rpath_loose(str(f.path)) for f in old_files])}]" if fullfiles else ""
+            ret += f"|open files:{len(open_files)}({lens}{filelist})"
+        globals()["LAST_FILES"] = open_files
+    return ret
 def log_func(msg,*args,exc_info=None,stack_info=False,stacklevel=1,extra=None, con=True, mod=None):
     log.logger.debug(msg,*args,exc_info=exc_info,stack_info=stack_info,stacklevel=stacklevel,extra=extra)
+    if mod is not None and mod in log.ACTIVE_REPORTERS:
+        if not log.ACTIVE_REPORTERS[mod]:
+            return
     if log.WRITE_TO_CONSOLE and con:
         timedelta = datetime.datetime.now() - init_time
         tlast = (datetime.datetime.now() - log._last_log).total_seconds()
@@ -493,11 +549,35 @@ def log_func(msg,*args,exc_info=None,stack_info=False,stacklevel=1,extra=None, c
         sec = sec%60
         msec = int(sec%1 * 1000)
         sec = int(sec)
-        msg = f"{mod: <10} {msg}" if mod else msg
-        tqdm.write(f"[{mins:0>3}:{sec:0>2}:{msec:0>3}] {msg} {tl}")
-
+        msg = f"{mod: <10}: {msg}" if mod else msg
+        extras = f"{tl} {usage_info()}"
+        timestr = f"[{mins:0>3}:{sec:0>2}:{msec:0>3}]"
+        tqdm.write(f"{timestr} {extras}\n{"\n".join([(" "*len(timestr) + t) for t in textwrap.wrap(msg, width-len(timestr)-1)])}")
+        
+        # if len(msg) + len(extras) <= log.max_linesize:
+        #     tqdm.write(f"{timestr}{msg} {extras}")
+        # elif len(msg) < log.max_linesize:
+        #     tqdm.write(f"{timestr}{msg}\n{" "*len(timestr)}{extras}")
+        # else:
+        #     out = f"{timestr}{msg[:log.max_linesize]}\n"
+        #     remaining_string = msg[log.max_linesize:]
+        #     while len(remaining_string)+len(extras) > log.max_linesize:
+        #         out+=(f"{" "*len(timestr)}{msg[:log.max_linesize]}\n")
+        #         remaining_string = remaining_string[log.max_linesize:]
+        #     out+=f"{" "*len(timestr)}{remaining_string} {extras}"
+        #     tqdm.write(f"{timestr}{out}")
+        
 
 log.write = log_func 
+
+def return_logfunc(mod):
+    def log_func_wrapper(msg,*args,exc_info=None,stack_info=False,stacklevel=1,extra=None, con=True):
+        log_func(msg,*args,exc_info=exc_info,stack_info=stack_info,stacklevel=stacklevel,extra=extra, con=con, mod=mod)
+    return log_func_wrapper
+log.get_logger = return_logfunc
+
+
+
 log.write("Logging initialized")
 
 

@@ -14,13 +14,15 @@ Classes:
 import os
 import warnings
 from contextlib import suppress
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import ClassVar, Iterable, Optional, Union
 
 import cmasher as cmr
 import cv2
 import imageio
+from matplotlib.colors import LinearSegmentedColormap
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
 import numpy as np
 from astropy.io.fits import HDUList, Header
 from astropy.io.fits import open as fopen
@@ -33,9 +35,9 @@ from matplotlib.text import Text
 from matplotlib.widgets import Button, CheckButtons, RadioButtons, Slider, TextBox
 from tqdm import tqdm
 
-from .const import PF, log
+from .const import PF, log, usage_info
 from .cvis import contourhdu, imagexy
-from .plotting import prep_polarfits
+from .plotting import apply_plot_defaults, figsize, prep_polarfits
 from .transforms import azimeq_to_polar, azimuthal_equidistant
 from .utils import (
     assign_params,
@@ -48,6 +50,7 @@ from .utils import (
     merge_fdicts,
     rpath,
     split_path,
+    visit_to_group,
 )
 
 try:  # this is to ensure that this file can be imported without needing PyQt6 or PyQt5, eg for QuickPlot
@@ -165,7 +168,7 @@ if FIRST_RUN:
 # add in config loading
 # FUTURE
 # integrate the hierarchy into the gui
-
+report = log.get_logger("pathfinder")
 
 def pathfinder(
     fits_dir: HDUList,
@@ -232,14 +235,14 @@ def pathfinder(
 
     """
     use("QtAgg")
-    log.write(f"Starting pathfinder with params: {",".join([str(fl) for fl in [fits_dir,show_tooltips,headername,do_steps,show,old,autosave,persists]])}")
+    report(f"Starting pathfinder with params: {",".join([str(fl) for fl in [fits_dir,show_tooltips,headername,do_steps,show,old,autosave,persists]])}")
     fontManager.addfont(fpath("python/jarvis/resources/FiraCodeNerdFont-Regular.ttf"))
     with rc_context(rc={"font.family": "FiraCode Nerd Font", "axes.unicode_minus": False,"toolbar": "None","font.size": 8,"keymap.fullscreen": "","keymap.home": "","keymap.back": "","keymap.forward": "","keymap.pan": "","keymap.zoom": "","keymap.save": "","keymap.quit": "","keymap.grid": "","keymap.yscale": "","keymap.xscale": "","keymap.copy": "",},):
         global ACTIVE_FITS,imlim,normlim  #:HDUList
         ACTIVE_FITS = fopen(fits_dir, "readonly")
         # generate a stripped down, grey scale image of the fits file, and make normalised imagempl.rcParams['toolbar'] = 'None'
         if old:
-            log.write("Using old pathfinder method")
+            report("Using old pathfinder method")
             proc = prep_polarfits(assign_params(ACTIVE_FITS, fixed="LON", full=True))
             img = imagexy(proc, cmap=cmr.neutral, ax_background="white", img_background="black")
             cliplims = [0,255]
@@ -259,7 +262,7 @@ def pathfinder(
         def normalize01(lum_val,cliplim=cliplims, invert=False):
             """Take a value in the range of the image, and return the value in the range of the normalised image (ie 0-1024), if normalize=True."""
             ret = lum_val / cliplim[1] if not invert else lum_val * cliplim[1]
-            log.write(f"Normalizing {lum_val} to {ret} with {cliplim} as lims and {invert=}")
+            report(f"Normalizing {lum_val} to {ret} with {cliplim} as lims and {invert=}")
             return ret
 
         global view_config, cv_config, active_selections, result, FIRST_RUN
@@ -267,7 +270,7 @@ def pathfinder(
         if do_steps:
             result["snapshots"]["img_0.png"] = img.copy()
         if FIRST_RUN:
-            log.write("Running first run cfgs")
+            report("Running first run cfgs")
             if show:
                 _get_pathfinderhead()  # tqdm.write('(Press # to print keybindings)')
             FIRST_RUN = False
@@ -276,7 +279,7 @@ def pathfinder(
                 view_config.update({"tooltips": show_tooltips})
             cv_config = PF.defaults.cv_config
             active_selections = {"LUMXY": [], "IDXY": [], "AUTOID": None}
-        log.write("Initial Configs: "+f"{view_config=}" if show else ""+f"{cv_config=}"+f"{active_selections=}"+f"{result=}")
+        report("Initial Configs: "+f"{view_config=}" if show else ""+f"{cv_config=}"+f"{active_selections=}"+f"{result=}")
 
         for k, v in cv_config.items():
             if k.upper() ==  "FIXEDRANGE": #noqa: SIM102
@@ -299,7 +302,7 @@ def pathfinder(
         cv_config["FIXEDRANGE"]["DEF"] = cv_config["FIXEDRANGE"]["RANGE"]
         # set up global variables needed for the click event and configuration options
         result["attrs"] = {"LMIN": -np.inf,"LMAX": np.inf,"NUMPTS": np.nan,"XYA_CT": np.nan,"XYA_CTP": np.nan,"XYA_IMG": (np.pi * (normed.shape[0] / 2) ** 2) / 2,}
-        log.write("Configs:"f"{view_config=}" if show else ""f"{cv_config=}"f"{active_selections=}"f"{result=}")
+        report("Configs:"f"{view_config=}" if show else ""f"{cv_config=}"f"{active_selections=}"f"{result=}")
 
         def __approx_contour_area_pct(contourarea):
             num = contourarea / result["attrs"]["XYA_IMG"] * 100
@@ -309,7 +312,7 @@ def pathfinder(
 
         # set up the figure and axes
         if show:
-            log.write("Setting up figure")
+            report("Setting up figure")
             fig = plt.figure(figsize=(12.8, 7.2))
             qapp = fig.canvas.manager.window
             qapp.setWindowTitle(f"JAR:VIS Pathfinder ({fits_dir})")
@@ -365,11 +368,11 @@ def pathfinder(
         def __event_save(*_):
             global result, ACTIVE_FITS
             if result["path"] is not None:
-                log.write("Saving contour to fits file at index"+str(len(ACTIVE_FITS)))
+                report("Saving contour to fits file at index"+str(len(ACTIVE_FITS)))
                 ACTIVE_FITS.close(closed=True)
                 #del ACTIVE_FITS
                 ACTIVE_FITS = fopen(fits_dir, "update") #> WARNING: we need to be careful here now, because changes to data or header will autosave.
-                log.write(f"{ACTIVE_FITS._file.mode=!s}, {repr(ACTIVE_FITS._file)=!s}")
+                report(f"{ACTIVE_FITS._file.mode=!s}, {repr(ACTIVE_FITS._file)=!s}")
                 pth = result["path"].reshape(-1, 2)
                 pth = azimeq_to_polar(pth, img=normed, rlim=40)
                 if do_steps:
@@ -397,7 +400,7 @@ def pathfinder(
                     ch = contourhdu(pth, name=extname, header=header)
                 ACTIVE_FITS.append(ch)
                 ACTIVE_FITS.flush()
-                tqdm.write(f"Save Successful, contour added to fits file at index {len(ACTIVE_FITS)-1}")
+                report(f"Save Successful, contour added to fits file at index {len(ACTIVE_FITS)-1}")
                 if show:
                     linfax.clear()
                     linfax.text(
@@ -409,7 +412,7 @@ def pathfinder(
                     fig.canvas.blit(linfax.bbox)
                     __redraw_displayed_attrs()
             else:
-                tqdm.write("Save Failed: No contour selected to save")
+                report("Save Failed: No contour selected to save")
 
         stepmap = [i*10**j for (i,j) in [(1,-5),(5,-5),(1,-4),(5,-4),(1,-3),(5,-3),(1,-2),(5,-2),(1,-1),(5,-1),]]
         def __range_change_key(val):
@@ -431,7 +434,7 @@ def pathfinder(
                     if stepmap.index(step) < len(stepmap) - 1
                     else 0
                 ]
-            log.write(f"FixedRange changing {val=}, {fixedrange=}, {is_active=}, {step=}")
+            report(f"FixedRange changing {val=}, {fixedrange=}, {is_active=}, {step=}")
             cv_config["FIXEDRANGE"].update({"RANGE":fixedrange, "ACTIVE":is_active, "STEP":step})
         if show:
             def __draw_contours(axes, contours, clinekws, ctextkws, limit=True):
@@ -638,7 +641,7 @@ def pathfinder(
                         cv_config["ACTION"] == 0 and event.button == 3
                     ):  # if not in any mode, right click to auto select the closest contour
                         active_selections["AUTOID"] = click_coords
-                log.write(f"Click Event: {event.button=}, {event.xdata=}, {event.ydata=}, {active_selections=}")
+                report(f"Click Event: {event.button=}, {event.xdata=}, {event.ydata=}, {active_selections=}")
                 __redraw_main(None)
         if show:
             def __redraw_displayed_attrs():
@@ -707,28 +710,28 @@ def pathfinder(
             m_ = "".join([str(i) for i in m_])
             returnparts = {x: cv_config.get(x) for x in ["RETR", "CHAIN", "CVH", "KSIZE"]}
             returnparts |= {"MORPH": m_, "CONTTIME": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-            log.write("cv_config requested export:", returnparts)
+            report("cv_config requested export:", returnparts)
             return returnparts
 
         def __load_conf_output(conf):
             """Load the configuration options from a dictionary, decoding the values from integers or binary strings."""
-            log.write(f"cv_config requested import: {conf}")
+            report(f"cv_config requested import: {conf}")
             global cv_config
             lrange_ = [0, 1]
             for k, v in conf.items():
                 if k == "MORPH":
                     cv_config["MORPH"] = [i for i in range(8) if v[i] == "1"]
-                    log.write(f"{cv_config['MORPH']=} from {v=}")
+                    report(f"{cv_config['MORPH']=} from {v=}")
                 elif k in cv_config:
                     cv_config[k] = v
-                    log.write(f"{k=} {v=}")
+                    report(f"{k=} {v=}")
                 if k == "LMIN":
                     lrange_[0] = v
 
                 elif k == "LMAX":
                     lrange_[1] = v
             if lrange_ != [0, 1]:
-                log.write(f"{lrange_=}")
+                report(f"{lrange_=}")
                 cv_config["FIXEDRANGE"]["RANGE"] = lrange_
                 cv_config["FIXEDRANGE"]["ACTIVE"] = True
 
@@ -742,13 +745,13 @@ def pathfinder(
                 ret[f"IDXY_{i}"] = f"({coord[0]},{coord[1]})"
             if active_selections["AUTOID"] is not None and len(active_selections["AUTOID"]) == 2:
                 ret["AUTOID"] = f"({active_selections['AUTOID'][0]},{active_selections['AUTOID'][1]})"
-            log.write(f"active_selections requested export: {ret}")
+            report(f"active_selections requested export: {ret}")
             return ret
 
         def __load_coord_output(conf):
             """Load the selected coordinates from a dictionary."""
             global active_selections
-            log.write(f"active_selections requested import: {conf}")
+            report(f"active_selections requested import: {conf}")
             for k in active_selections:
                 active_selections[k] = []
             for k, v in conf.items():
@@ -756,16 +759,16 @@ def pathfinder(
                     spl =v.split(",")
                     lum = float(spl[0])
                     xy = [int(spl[1][1:]), int(spl[2][:-1])]
-                    log.write(f"LUMXY={v} ---> {[lum, xy]}")
+                    report(f"LUMXY={v} ---> {[lum, xy]}")
                     active_selections["LUMXY"].append([lum, xy])
                 elif k.startswith("IDXY"):
                     xy = v.replace("(", "").replace(")", "").split(",")
                     active_selections["IDXY"].append([int(xy[0]), int(xy[1])])
-                    log.write(f"IDXY={v} ---> {[int(xy[0]), int(xy[1])]}")
+                    report(f"IDXY={v} ---> {[int(xy[0]), int(xy[1])]}")
                 elif k == "AUTOID" or k == "AUTOCL":
                     xy = v.replace("(", "").replace(")", "").split(",")
                     active_selections["AUTOID"] = [int(xy[0]), int(xy[1])]
-                    log.write(f"AUTOID={v} ---> {[int(xy[0]), int(xy[1])]}")
+                    report(f"AUTOID={v} ---> {[int(xy[0]), int(xy[1])]}")
         def __load_conf(conf):
             """Load the configuration and selected coordinates from a dictionary."""
             __load_conf_output(conf)
@@ -1052,7 +1055,7 @@ def pathfinder(
                             else:
                                 return
                         elif action == "KILL":
-                            tqdm.write("PATHFINDER: closing process.")
+                            report("PATHFINDER: closing process.")
                             plt.close()
                             exit()
                         elif action == "MASK":
@@ -1163,11 +1166,11 @@ def pathfinder(
                     __redraw_main(None)
 
             key_event = fig.canvas.mpl_connect("key_press_event", __on_key_press_event)  # noqa: F841
-            log.write("PATHFINDER: setup complete in GUI ACTIVE mode.")
+            report("PATHFINDER: setup complete in GUI ACTIVE mode.")
             plt.show()
 
         else:
-            log.write("PATHFINDER: setup complete in GUI INACTIVE mode.")
+            report("PATHFINDER: setup complete in GUI INACTIVE mode.")
             out = __redraw_main(None)
             result["path"] = out
             if result["path"] is None:
@@ -1179,12 +1182,12 @@ def pathfinder(
         if result["path"] is not None:
             pth = result["path"].reshape(-1, 2)
             ret = [True, azimeq_to_polar(pth, img=normed, rlim=40)]
-            log.write(f"PATHFINDER: returning path {ret}")
+            report(f"PATHFINDER: returning path {ret}")
         else:
             ret = [False, [__generate_conf_output(), __generate_coord_output(), result]]
             log.write(f"PATHFINDER: path not found {ret}")
         if show and noteattrs["text"] not in ["", None]:
-            log.write(f'{filename_from_path(fits_dir)}:\n {noteattrs["text"]}')
+            report(f'{filename_from_path(fits_dir)}:\n {noteattrs["text"]}')
 
         with suppress(Exception):
             ACTIVE_FITS.close()
@@ -1195,7 +1198,10 @@ def pathfinder(
 class QuickPlot:
 
     """Helper class for plotting image arrays in various formats, used in the power.py module when the plotting flag is set."""
-
+    colors = ["#f0f","#0f0","#00f"]
+    darkcolors = ["#b0b","#080","#00f"]
+    cmaps = [cmr.voltage, cmr.sapphire, cmr.cosmic, cmr.lavender]
+    bincmaps = [cmr.guppy, cmr.wildfire, cmr.iceburn]
     titles: ClassVar[dict] = {
         "raw": "Image array in fits file.",
         "limbtrimmed": "Image centred, limb-trimmed.",
@@ -1209,30 +1215,46 @@ class QuickPlot:
     labelpairs: ClassVar[dict] = {
         "pixels": {"xlabel": "pixels", "ylabel": "pixels"},
         "degpixels": {"xlabel": "longitude pixels", "ylabel": "co-latitude pixels"},
-        "deg": {"xlabel": "SIII longitude [deg]", "ylabel": "co-latitude [deg]"},
+        "deg": {"xlabel": "SIII longitude [deg]", "ylabel": ""},
     }
 
     def __init__(self):
         """Plot image arrays in various formats, used in the power.py module when the plotting flag is set."""
         pass
 
+    def __imshow(self, ax, img, cmap="cubehelix", origin="lower", vlim=(1.0, 1000.0), clabel="Intensity [kR]", fs=12, **kwargs):
+        """Helper function to plot an image with a colorbar."""
+        if not isinstance(img, (list,tuple)):
+            img = [img]
+        if not isinstance(cmap, (list,tuple)):
+            cmap = [cmap]+self.cmaps#[cmap] * len(img)
+        ims = [ax.imshow(i, cmap=cmap[x], origin=origin, vmin=vlim[0], vmax=vlim[1], **kwargs) for x,i in enumerate(img)]
+    
+        for im in ims:
+            cbar = plt.colorbar(pad=0.05, ax=ax, mappable=im)
+            cbar.ax.set_ylabel(clabel, fontsize=fs, labelpad=0.05)
+
     def __imcbar(
         self, ax, img, cmap="cubehelix", origin="lower", vlim=(1.0, 1000.0), clabel="Intensity [kR]", fs=12, pad=0.05,
     ):
+        """Helper function to plot an image with a colorbar."""
         im = ax.imshow(img, cmap=cmap, origin=origin, vmin=vlim[0], vmax=vlim[1])
-        cbar = plt.colorbar(pad=0.05, ax=ax, mappable=im)
+        cbar = plt.colorbar(pad=0.04,fraction=0.046, ax=ax, mappable=im)
         cbar.ax.set_ylabel(clabel, fontsize=fs, labelpad=pad)
 
     def _plot_(
         self, ax, image, cmap="cubehelix", origin="lower", vlim=(1.0, 1000.0),
     ):  # make a quick-look plot to check image array content:
+        """Plot the image array in a given axis."""
         ax.set(title="Image array in fits file.", **self.labelpairs["degpixels"])
         self.__imcbar(ax, image, cmap=cmap, origin=origin, vlim=vlim)
         return ax
 
     def _plot_raw_limbtrimmed(
         self, ax, image, lons=np.arange(0, 1440, 1), lats=np.arange(0, 720, 1), cmap="cubehelix", vlim=(0.0, 1000.0),
-    ):  # Quick plot check of the centred, limb-trimmed image:
+    ):  
+        """Plot the raw image array, centred and limb-trimmed."""
+        # Quick plot check of the centred, limb-trimmed image:
         ax.set(title="Image centred, limb-trimmed.", **self.labelpairs["degpixels"])
         ax.pcolormesh(lons, lats, np.flip(np.flip(image, axis=1)), cmap=cmap, vmin=vlim[0], vmax=vlim[1])
         return ax
@@ -1240,6 +1262,7 @@ class QuickPlot:
     def _plot_extracted_wcoords(
         self, ax: plt.Axes, image: np.ndarray, cmap: str = "cubehelix", vlim: list = (0.0, 1000.0),
     ) -> plt.Axes:
+        """Plot the extracted auroral region with coordinates."""
         ax.set(title="Auroral region extracted.", **self.labelpairs["deg"])
         self.__imcbar(ax, image, cmap=cmap, vlim=vlim)
         with warnings.catch_warnings():
@@ -1259,35 +1282,56 @@ class QuickPlot:
         cmap: str = "cubehelix",
         vlim: list = (1.0, 1000.0),
         saveto: Optional[str] = None,
+        **kwargs
     ) -> plt.Axes:
+        """Plot the polar projection of the image with a path overlay."""
         # ==============================================================================
         # make polar projection plot
         # ==============================================================================
         # set up polar coords
         # rho    # colat vector with image pixel resolution steps
         # theta  # longitude vector in radian space and image pixel resolution steps
-        dr = [[i[0] for i in cpath], [i[1] for i in cpath]]
+        
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            ax.set(title="Polar projection.", theta_zero_location="N", ylim=[0, 40], **self.labelpairs["deg"])
-            ax.set_yticks(ticks=[0, 10, 20, 30, 40], labels=["", "", "", "", ""])
+            #print(f"Axes projection type: {ax.get_projection()}")
+            ax.set(title=f"{kwargs.get("title","Polar Projection")}", theta_zero_location="N", ylim=[0, 40], **self.labelpairs["deg"])
+            ax.set_rlabel_position(90)
+            ax.set_yticks(ticks=[0, 10, 20, 30, 40], labels=["0$^{\\circ}$", "10$^{\\circ}$", "20$^{\\circ}$", "30$^{\\circ}$", "40$^{\\circ}$"],va="bottom",ha="left",fontsize=10,color="#fffc")
             ax.set_xticklabels(
                 ["0", "315", "270", "225", "180", "135", "90", "45"],  # reverse these! ###################
-                fontweight="bold",
+                
                 fontsize=fs,
             )
-            ax.tick_params(axis="x", pad=-1.0)
-            ax.fill_between(theta, 0, 40, alpha=0.2, hatch="/", color="gray")
-            cm = ax.pcolormesh(theta, rho, image, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
-            ax.plot([np.radians(360 - r) for r in dr[1]], dr[0], color="red", linewidth=3.0)
+            
+            ax.tick_params(axis="x", pad=-0.5)
+            ax.fill_between(theta, 0, 40, alpha=0.9, hatch="/", color="#000", edgecolor="#555")
+            if isinstance(image, (list,tuple)):
+                for i in range(len(image)):
+                    cm = ax.pcolormesh(theta, rho, image[i], cmap=cmap, vmin=vlim[0], vmax=vlim[1])
+            else:
+                cm = ax.pcolormesh(theta, rho, image, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
+            if isinstance(cpath, (list,tuple)):
+                if isinstance(cpath[0], np.ndarray):
+                    colors = kwargs.get("pathcolor",self.colors)
+                    names = kwargs.get("pathname", [f"Path {i}" for i in range(len(cpath))]) 
+                    for i,cp in enumerate(cpath):
+                        dr = [[i[0] for i in cp], [i[1] for i in cp]]
+                        ax.plot([np.radians(360 - r) for r in dr[1]], dr[0], color=colors[i], linewidth=1.0, label=names[i])
+            else:
+                dr = [[i[0] for i in cpath], [i[1] for i in cpath]]
+                ax.plot([np.radians(360 - r) for r in dr[1]], dr[0], linewidth=1.0, color=kwargs.get("pathcolor",self.colors[0]), label= kwargs.get("pathname", "Path"))
             # -> OVERPLOT THE ROI IN POLAR PROJECTION HERE. <-
             # Add colourbar: ---------------------------------------------------------------
-            cbar = plt.colorbar(ticks=[0.0, 100.0, 500.0, 900.0], pad=0.05, mappable=cm, ax=ax)
-            cbar.ax.set_yticklabels(["0", "100", "500", "900"])
+            cbar = plt.colorbar(ticks=[0.0, 100.0, 500.0, 900.0], pad=0.1,fraction=0.046, mappable=cm, ax=ax)
+            cbar.ax.set_yticklabels(["0", "100", "500", "900"], fontsize=10, rotation=90)
             cbar.ax.set_ylabel("Intensity [kR]", fontsize=12)
+            
         if saveto is not None:
             plt.savefig(saveto, dpi=100)
         return ax
+
+    
 
     def _plot_sqr_wregions(
         self,
@@ -1298,30 +1342,43 @@ class QuickPlot:
         testcolats=np.arange(0, 40, 0.25),
         cmap="cubehelix",
         vlim=(1.0, 1000.0),
-    ):  # ?sq
+        **kwargs
+    ): 
+        """Plot the square region of interest with a path overlay."""
         # # === Plot full image array using pcolormesh so we can understand the masking
         # # process i.e. isolating pixels that fall inside the ROI =======================
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             ax.set(title="ROI", xlabel="SIII longitude [deg]", ylabel="co-latitude [deg]")
             ax.set_xticks(ticks=[0, 90, 180, 270, 360], labels=["360", "270", "180", "90", "0"])
-            dr = [[i[0] for i in cpath], [i[1] for i in cpath]]
-        ax.pcolormesh(testlons, testcolats, image, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
-        ax.plot([360 - r for r in dr[1]], dr[0], color="red", linewidth=1.0)
+            
+            ax.pcolormesh(testlons, testcolats, image, cmap=cmap, vmin=vlim[0], vmax=vlim[1])
+            if isinstance(cpath, (list,tuple)):
+                if isinstance(cpath[0], np.ndarray):
+                    colors = kwargs.get("pathcolor",self.colors)
+                    names = kwargs.get("pathname", [f"Path {i}" for i in range(len(cpath))]) 
+                    for i,cp in enumerate(cpath):
+                        dr = [[i[0] for i in cp], [i[1] for i in cp]]
+                        ax.plot([np.radians(360 - r) for r in dr[1]], dr[0], color=colors[i], linewidth=1.0, label=names[i])
+            else:
+                dr = [[i[0] for i in cpath], [i[1] for i in cpath]]
+                ax.plot([np.radians(360 - r) for r in dr[1]], dr[0], linewidth=1.0, color=kwargs.get("pathcolor",self.colors[0]), label= kwargs.get("pathname", "Path"))
         return ax
 
     def _plot_mask(self, ax, image, loc="ROI"):  # ?
+        """Plot the mask in image space."""
         ax.imshow(image, origin="lower")
         ax.set(title=f"{loc} mask in image space", xlabel="longitude pixels", ylabel="co-latitude pixels")
         return ax
 
     def _plot_brojected(
         self, ax, image, loc="ROI", cmap="cubehelix", origin="lower", vlim=(1.0, 1000.0), saveto=None,
-    ):  # ?
+    ):  
+        """Plot the brojected image."""
         ax.set(title=f"Brojected {loc} image.", **self.labelpairs["pixels"])
         self.__imcbar(ax, image, cmap=cmap, origin=origin, vlim=vlim)
         if saveto is not None:
-            plt.savefig(saveto, dpi=100)
+            plt.savefig(saveto, dpi=140)
         return ax
 
 
@@ -1389,10 +1446,12 @@ def __output_keys_toterminal():
             tqdm.write(template.format(k=k, action=action))
         tqdm.write(bottom + sep + bottom)
 
-
-
-
-def power_gif(powerdicts, outdir=fpath("figures/gifs/powercalcs"),fps=5,**kwargs):
+def b2s(val):
+    """if val is odd or true, return 1. if val is even or false, return -1."""
+    return (-1)**int(val)
+import matplotlib.dates as mdates
+import matplotlib as mpl
+def power_gif(powerdicts, outdir=fpath("figures/gifs/powercalcs"),fps=3,**kwargs):
     """Generate gifs from a collection of powercalc outputs, without needing to order them manually.
 
     Args:
@@ -1413,41 +1472,193 @@ def power_gif(powerdicts, outdir=fpath("figures/gifs/powercalcs"),fps=5,**kwargs
     # sortby datetime, groupby visit.
     # gen gifsfor "fullim", "roi" by array.
     # gen gifs for "imex"/"coords" by plotpolar.
-    pb = tqdm(total=len(powerdicts)*3,desc="Generating gifs")
+    
     paths= {"fullim":lambda x : f"{outdir}/{x}_brojected_full.gif",
            "roi":lambda x : f"{outdir}/{x}_brojected_roi.gif",
-            "imex": lambda x : f"{outdir}/{x}_polar_path.gif"}
-    temp = fpath("temp/power_gif")
+            "imex": lambda x : f"{outdir}/{x}_polar_path.gif",
+            "im_b4": lambda x : f"{outdir}/{x}_outline.gif",
+            "coords": lambda x : f"{outdir}/{x}_polar_coords.gif",}
+    if kwargs.get("consts",False):
+        constdict = merge_fdicts(kwargs.get("consts",{}))
+        #constdict = {k:{f:constdict[k][f] for f in ["area","power","flux"] if f in constdict[k]} for k in constdict}
+    else:
+        constdict = {}  # default consts if not provided
+    #print(constdict)
+    generated = {k:0 for k in paths}
+    pb = tqdm(total=len(powerdicts)*len(paths),desc="Generating gifs")
+    def update_progress(key, visit=""):
+        """Update the progress bar for the given key."""
+        nonlocal generated
+        generated[key] += 1
+        pb.update(1)
+        visit = f"[{visit}]" if visit else ""
+        pb.set_postfix_str(f"{key}{visit}: {generated[key]}/{len(powerdicts)} |{usage_info()}")
 
+    temp = fpath("temp/power_gif")
     # group by visit
     grouped = merge_fdicts(powerdicts)
     plotter = QuickPlot()
     # generate gif frames
     cleanup =[]
+
     for visit,pd in grouped.items():
+        historics = {f:[[] for l in pd[f]] if isinstance(pd[f][0], (list,tuple)) else [[]] for f in ["area","power", "flux"] if f in pd}
+        consts = {"area":pd["area"]} if 'area' in pd else False
+        historics["datetime"] = []
         for key in pd:
             if key in paths:
                 ensure_dir(outdir)
                 ensure_dir(f"{temp}/{key}")
                 for i in range(len(pd[key])):
                     if key in ["fullim","roi"]:
+                        continue
                         fig,ax = plt.subplots()
+                        fig.text(
+                    0.01, 0.01, pd["datetime"][i].strftime("%Y-%m-%d %H:%M:%S"),
+                 ha='left', va='bottom', fontsize=12, color='black', transform=fig.transFigure,zorder=100)
                         plotter._plot_brojected(ax,pd[key][i], loc=key, cmap=kwargs.get(f"{key}_cmap",kwargs.get("cmap","cubehelix")), saveto=f"{temp}/{key}/{i}.png")
                         plt.close(fig)
-                        pb.update(1)
-                        pb.set_postfix_str(f"{visit}: {key} {i}/{len(pd[key])}")
-                    elif key == "imex":
+                        update_progress(key)
+                        #//pb.set_postfix_str(f"{visit}: {key} {i}/{len(pd[key])}|{usage_info()}")
+                    elif key in ["imex","im_b4"]:
+                        continue
                         fig,ax = plt.subplots(subplot_kw={"projection":"polar"})
-                        plotter._plot_polar_wregions(ax,pd[key][i],pd["coords"][i],saveto=f"{temp}/{key}/{i}.png",cmap=kwargs.get(f"{key}_cmap",kwargs.get("cmap","cubehelix")))
+                        fig.text(
+                    0.01, 0.01, pd["datetime"][i].strftime("%Y-%m-%d %H:%M:%S"),
+                 ha='left', va='bottom', fontsize=12, color='black', transform=fig.transFigure,zorder=100)
+                        plotter._plot_polar_wregions(ax,pd[key][i],pd["coords"][i],saveto=f"{temp}/{key}/{i}.png",cmap=kwargs.get(f"{key}_cmap",kwargs.get("cmap","cubehelix")), title=f"Polar Projection of {visit}/{i}", time=pd["datetime"][i])
                         plt.close(fig)
-                        pb.update(1)
-                        pb.set_postfix_str(f"{visit}: {key} {i}/{len(pd[key])}")
-                files = [f"{temp}/{key}/{i}.png" for i in range(len(pd[key]))]
-                cleanup.extend(files)
-                pb.set_postfix_str(f"{visit}: {key} gifgen")
-                with imageio.get_writer(paths[key](visit), mode="I",fps=fps) as writer:
-                    for file in files:
-                        writer.append_data(imageio.imread(file))
+                        
+                        update_progress(key)
+                        #// pb.set_postfix_str(f"{visit}: {key} {i}/{len(pd[key])} |{usage_info()}")
+                    # add annotation just below title with the datetime 
+                    
+                    
+                    
+                    
+
+
+                    elif key in ["coords"]: # using this as a signal to generate this gif, doesnt specifically need coords
+                        with plt.rc_context({'font.size': 12}):
+                            fig = plt.figure(figsize=[12*ratio for ratio in (1,(9/16))])# wspace=0.05,hspace=0.05,left=0.02, right=0.98, top=0.98, bottom=0.02)
+                            axlabs = {"area":"Area [$ 10^{9} km^2$]"  ,"power":"Power [$GW$]", "flux":"Flux [$10^{-9} GW/km^2$]"}
+                            n_ax = len(axlabs)
+                            rem = 0.25
+                            diff = rem / n_ax
+                            
+                            
+                            
+                            grid = fig.add_gridspec(n_ax, 2, wspace=0.1, hspace=0.1,left=0.05, right=0.9, top=0.98, bottom=0.05)
+                            # main plot over whole of col 0, 3 smaller plots in col 1 rows 0,1,2
+                            ax = fig.add_subplot(grid[:, 1], projection="polar")
+                            axs = [
+                                fig.add_subplot(grid[0, 0]),] #area
+                                
+                            axs.extend([fig.add_subplot(grid[1, 0]), #power, #flux
+                                fig.add_subplot(grid[2, 0])]) #flux
+                            for ix,axj in enumerate(axs):
+                                pos = axj.get_position()
+                                # adjust axes positions to make them smaller and get space for the legend
+                                if ix == n_ax -1:
+                                    xywh = (pos.xmin+0.05,pos.ymin,pos.width-0.05,rem)
+                                    # remaining space for the legend, aligned to the margins of the axes
+                                axj.set_position((pos.xmin+0.05,pos.ymin+(ix)*diff ,pos.width-0.05,pos.height-diff),which="both")
+                            
+                            ax.text(0.5, -0.2, pd["datetime"][i].strftime("%Y-%m-%d %H:%M:%S"),
+                                ha='center', va='top', fontsize=12, color='black', transform=ax.transAxes,zorder=100)
+                            ax.text(0.5, 1.1, f"Sample Results for Visit {visit} (obs {i+1})",
+                                ha='center', va='bottom', fontsize=16, color='black', transform=ax.transAxes,zorder=100)
+                            # update the 'historical' data (set of series of all plotted values so far), value is a list containing each series 
+                            for k in ["area", "power", "flux",]:
+                                if k in pd:
+                                    if isinstance(pd[k][i], (list, tuple)):
+                                        for j, v in enumerate(pd[k][i]):
+                                            historics[k][j].append(v)
+                                    else:
+                                        historics[k][0].append(pd[k][i])
+                            historics["datetime"].append(pd["datetime"][i])
+                            for j, (axj, title) in enumerate(zip(axs, axlabs.values())):
+                                axj.set_ylabel(title, fontsize=16)
+                            locs = [(ht-historics["datetime"][0]).total_seconds()/60 for ht in historics["datetime"]]
+                            labels = ["Resample using Regenerated Path", "Resample using Coadded Path"]
+                            #//labels2 = ["Regenerated-Resampled Deviation","Resampled-Const Deviation"]
+                            for j,(axj, hist,exp) in enumerate(zip(axs, axlabs,  [1e-9,1,1e9])):
+                                    #//taxj = axj.twinx()
+                                    lines = [] # grab the last axes plots to use in the legend
+                                    for m,h in enumerate(historics[hist]):
+                                        if len(h) > 0:
+                                            lines.append(axj.plot(locs, [hx*exp for hx in h], label=f"{labels[m]}",color=plotter.darkcolors[m]))
+                                    if constdict and hist in constdict[visit]:
+                                        lines.append(axj.plot(locs, [constdict[visit][hist][0]*exp for _ in locs], label="Coadded Value", color="#00f",linestyle="--", linewidth=1, ))
+                                        # this is if we wanted to plot deviations:
+                                        #// diff = [h[jx]-historics[hist][1][jx] for jx in range(len(h))] if m == 0 else diff = [h[jx]-constdict[visit][hist][0] for jx in range(len(h))]
+                                        #// lines.append(taxj.plot(locs, [di*exp for di in diff], label=f"{labels2[m]}", color=plotter.darkcolors[m], linestyle="--"))
+                                          
+                            for axj in axs:
+                                axj.xaxis.set_major_formatter(mpl.ticker.NullFormatter())
+                                # set min fontsizes to 10 for all axes
+                                axj.xaxis.set_major_locator(mpl.ticker.MaxNLocator(nbins=10, prune="both", integer=True, steps=[1,2,3,5,10]))
+                                axj.xaxis.set_minor_locator(mpl.ticker.MultipleLocator(base=1))
+                                axj.tick_params(axis="x",which="minor", length=2, width=1, color="black")
+                                apply_plot_defaults(axj, fig, day_of_year=False, visits=False)
+                                axj.tick_params(axis="both", which="major", labelsize=10,  color="black")
+                                # format as integer minutes:
+                            axs[2].xaxis.set_major_formatter(mpl.ticker.ScalarFormatter())
+                            axs[2].set_xlabel("Time (mins)")
+                               # axj.tick_params(labelsize=10)
+                            fig.legend(
+                                handles=[l[0] for l in lines],
+                                #labels=labels+labels2,
+                                loc="lower left",
+                                bbox_to_anchor= xywh,
+                                ncol=2,
+                                fontsize=11,
+                                frameon=False,
+                                fancybox=False,
+
+                            )
+                            plt.close(fig)
+
+                            plotter._plot_polar_wregions(ax,pd["im_b4"][i],pd["coords"][i],saveto=f"{temp}/{key}/{i}.png",cmap=kwargs.get(f"{key}_cmap",kwargs.get("cmap","cubehelix")), title="", time=pd["datetime"][i])
+
+                        update_progress(key)
+                       
+                    #//pb.update(1)
+                    #//pb.set_postfix_str(f"{visit}: {key} {i}/{len(pd[key])} |{usage_info()}")
+
+                if generated[key] > 0:
+                    files = [f"{temp}/{key}/{i}.png" for i in range(len(pd[key]))]
+                    cleanup.extend(files)
+                    pb.set_postfix_str(f"{visit}: {key} gifgen|{usage_info()}")
+                    with imageio.get_writer(paths[key](visit if key != "coords" else f"_{visit}"), mode="I",fps=fps) as writer: # conditional just to save the good copies atm
+                        for file in files:
+                            writer.append_data(imageio.imread(file))
+                    # ensure all the files are closed and out of memory
+                    with suppress(Exception):
+                        del writer
+        if constdict:
+            
+            cd = constdict[visit]
+            fig,ax = plt.subplots(subplot_kw={"projection":"polar"})
+            fig.text(
+                    0.01, 0.01, cd["datetime"][0].strftime("%Y-%m-%d %H:%M:%S"),
+                 ha='left', va='bottom', fontsize=12, color='black', transform=fig.transFigure,zorder=100)
+            plotter._plot_polar_wregions(ax,cd["im_b4"][0],cd["coords"][0],saveto=f"{outdir}/coadded_polar_{visit}.png",cmap=kwargs.get("cmap",kwargs.get("cmap","cubehelix")), title=f"Sample Path from visit {visit}", time=cd["datetime"])
+            
+
+            dict(origin="lower", vlim=(1.0, 1000.0), clabel="Intensity [kR]", fs=12, pad=0.05)
+            cmp = LinearSegmentedColormap.from_list("pinkonly", [plotter.colors[0] for _ in range(256)])
+            fig,ax = plt.subplots()
+            fig.text(0.01, 0.01, cd["datetime"][0].strftime("%Y-%m-%d %H:%M:%S"),
+                 ha='left', va='bottom', fontsize=12, color='black', transform=fig.transFigure,zorder=100)
+            ax.set(title=f"Brojected (Back-Projected) image for visit {visit}.", **plotter.labelpairs["pixels"])
+            im = ax.imshow(cd['fullim'][0], cmap=kwargs.get("fullim_cmap",kwargs.get("cmap","cubehelix")), origin="lower", vmin=1.0, vmax=1000.0)
+            cbar = plt.colorbar(pad=0.04,fraction=0.046, ax=ax, mappable=im)
+            cbar.ax.set_ylabel("Intensity [kR]", fontsize=12, labelpad=0.05)
+            im = ax.imshow(np.where(cd['roi'][0]!=0,1.,0.), cmap=cmp, origin="lower", vmin=0, vmax=2, alpha=np.where(cd['roi'][0]>1,1.,0.))
+            fig.savefig(f"{outdir}/coadded_fullim_{visit}.png", dpi=140)
+            
+            plt.close(fig)     
     pb.set_description("Cleaning up")
     # cleanup
     for file in cleanup:

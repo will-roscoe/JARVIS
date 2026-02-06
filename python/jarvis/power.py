@@ -11,6 +11,9 @@ J Nichols;
 Juwhan Kim, 03 / 01 / 2005;
 Joe Kinrade - 08 / 01 /2025;
 JAR:VIS team - 21 / 02 / 2025;
+
+
+#! source of memory leak/inflation within this module.   Possibly due to large output, but also due to cylbroject array allocations.
 """
 
 import datetime
@@ -136,8 +139,8 @@ def _cylbroject(pimage, cml, dece, dmeq, xcen, ycen, psize, nppa, req, obt, ndiv
         y = r[start:end] * sin_lat[start:end]
         z = r[start:end] * cos_lat[start:end] * cos_lon[i]
         w = (y * cos_dec - z * sin_dec)
-        px = (x * cos_nppa -  w* sin_nppa + xcen).astype(int)
-        py = (x * sin_nppa + w * cos_nppa + ycen).astype(int)
+        px = (x * cos_nppa -  w* sin_nppa + xcen).astype(int) #! <--- very intensive operation, usually where memory allocation error fails
+        py = (x * sin_nppa + w * cos_nppa + ycen).astype(int) #!      same here
         return px, py
 
     if dece < 0.0:
@@ -299,7 +302,9 @@ def powercalc(
     __plot("sq_region", image_extract, dpr_coords)
     __plot("mask", dark_mask_2d, loc="ROI")
     # > Now mask off the image by setting image regions where mask=False, to NaNs:
+    im_b4 = image_extract.copy()  # > save the image before masking for later use
     image_extract[dark_mask_2d == False] = np.nan  # noqa: E712
+
     # > And insert auroral region image back into the full projected image space:
     roi_im_full = np.zeros((720, 1440))  # > new array full of zeros
     roi_im_full[:160, :] = image_extract
@@ -344,7 +349,7 @@ def powercalc(
         datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
         ))
     return {"visit":fitsheader(fits_obj, "VISIT"),"datetime":
-        get_datetime(fits_obj),"power":total_power_emitted_from_roi, "flux":power_per_area, "area":area, "fullim":full_image, "roi":bimage_roi,"imex":image_extract,"coords":dpr_coords}
+        get_datetime(fits_obj),"power":total_power_emitted_from_roi, "flux":power_per_area, "area":area, "fullim":full_image, "roi":bimage_roi,"imex":image_extract,"coords":dpr_coords,"im_b4":im_b4}
 
 
 
@@ -353,3 +358,6 @@ def powercalc(
 def avg_intensity(img: np.ndarray) -> float:
     """Return the average intensity of the image."""
     return np.nanmean(img), np.nanstd(img)
+
+
+
